@@ -1,0 +1,15 @@
+const test=require('node:test');const assert=require('node:assert/strict');const S=require('../core.js');
+const date=S.today(),prev=S.addDays(date,-3);let create=(patch={})=>S.upsert(S.blank(),{id:'a',name:'A',category:'face',status:'active',slot:'morning',interval:3,opened:prev,...patch});
+test('local dates and leap days',()=>{assert.equal(S.addDays('2028-02-28',1),'2028-02-29');assert.equal(S.validDate('2027-02-29'),false);assert.equal(S.daysBetween('2027-12-31','2028-01-02'),2)});
+test('new product is due',()=>assert.equal(S.due(create(),create().items[0],date),true));
+test('interval follows actual completion',()=>{let s=S.mark(create(),'a',prev,'morning');assert.equal(S.due(s,s.items[0],S.addDays(prev,1)),false);assert.equal(S.due(s,s.items[0],date),true)});
+test('duplicate completion is idempotent',()=>{let s=S.mark(create(),'a',date,'morning');assert.equal(S.mark(s,'a',date,'morning').history.length,1)});
+test('undo removes just same day and slot',()=>{let s=S.mark(S.mark(create(),'a',prev,'morning'),'a',date,'morning');assert.equal(S.unmark(s,'a',date,'morning').history.length,1)});
+test('future and pre-opening completion disallowed',()=>{let s=create();assert.equal(S.mark(s,'a',S.addDays(date,1),'morning').history.length,0);assert.equal(S.mark(s,'a',S.addDays(prev,-1),'morning').history.length,0)});
+test('stock never enters routine',()=>{let s=create({status:'stock'});assert.equal(S.due(s,s.items[0]),false);assert.equal(S.mark(s,'a',date,'morning').history.length,0)});
+test('opening sets date but preserves existing opening date',()=>{let s=create({status:'stock',opened:''});s=S.changeStatus(s,'a','active',date);assert.equal(s.items[0].opened,date);assert.equal(S.changeStatus(s,'a','finished').items[0].opened,date)});
+test('expiry queue sorts earliest date and excludes finished',()=>{let s=S.demo(date);assert.equal(S.nextStock(s,'face').id,'example-3');assert.equal(S.expiry(s).length,2);assert.equal(S.expiry(s)[0].id,'example-4')});
+test('backup strips unknown fields and deduplicates history',()=>{let s=S.mark(create(),'a',date,'morning');s.history.push(s.history[0]);s.extra='bad';assert.equal(S.validate(s).history.length,1);assert.equal(S.validate(s).extra,undefined)});
+test('invalid and duplicate backups rejected',()=>{assert.throws(()=>S.validate({schema:3}));let s=create();s.items.push(s.items[0]);assert.throws(()=>S.validate(s))});
+test('deleting selected item removes only its history',()=>{let s=S.mark(create(),'a',date,'morning');s=S.upsert(s,{id:'b',name:'B'});s=S.remove(s,'a');assert.equal(s.items.length,1);assert.equal(s.history.length,0)});
+test('re-opening queue is explicit',()=>{let s=S.demo(date);s=S.changeStatus(s,'example-0','finished');assert.equal(s.items.find(x=>x.id==='example-3').status,'stock')});
