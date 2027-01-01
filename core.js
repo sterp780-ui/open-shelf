@@ -1,0 +1,24 @@
+/* Open Shelf: storage-independent, local-first inventory and routine logic. */
+(function(root,factory){const api=factory();if(typeof module==='object'&&module.exports)module.exports=api;else root.Shelf=api;})(typeof globalThis!=='undefined'?globalThis:this,()=>{
+'use strict';
+const categories=['face','body','hair','makeup','other'], states=['stock','active','finished'], slots=['morning','evening','none'];
+function today(d=new Date()){return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')}
+function validDate(s){if(typeof s!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(s))return false;const d=new Date(s+'T00:00:00Z');return !isNaN(d)&&d.toISOString().slice(0,10)===s}
+function addDays(s,n){if(!validDate(s))throw Error('Invalid date');const d=new Date(s+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10)}
+function daysBetween(a,b){if(!validDate(a)||!validDate(b))return null;return Math.round((Date.parse(b+'T00:00:00Z')-Date.parse(a+'T00:00:00Z'))/86400000)}
+function blank(){return {schema:1,items:[],history:[],language:'ru'}}
+function cleanText(s,n){return typeof s==='string'?s.trim().slice(0,n):''}
+function cleanItem(v){if(!v||!cleanText(v.name,100))throw Error('Name required');return {id:cleanText(v.id,100),name:cleanText(v.name,100),brand:cleanText(v.brand,80),category:categories.includes(v.category)?v.category:'other',status:states.includes(v.status)?v.status:'stock',slot:slots.includes(v.slot)?v.slot:'none',interval:Math.min(365,Math.max(1,Math.trunc(Number(v.interval)||1))),created:validDate(v.created)?v.created:today(),opened:validDate(v.opened)?v.opened:'',expiry:validDate(v.expiry)?v.expiry:'',notes:cleanText(v.notes,800)}}
+function validate(v){if(!v||v.schema!==1||!Array.isArray(v.items)||!Array.isArray(v.history)||v.items.length>5000||v.history.length>100000)throw Error('Invalid backup');const items=v.items.map(cleanItem), ids=new Set(items.map(x=>x.id));if(ids.size!==items.length||ids.has(''))throw Error('Duplicate or missing ID');const keys=new Set();const history=[];for(const h of v.history){if(!h||!ids.has(h.id)||!validDate(h.date)||!['morning','evening'].includes(h.slot))continue;const key=[h.id,h.date,h.slot].join('|');if(keys.has(key))continue;keys.add(key);history.push({id:h.id,date:h.date,slot:h.slot});}return {schema:1,items,history,language:v.language==='en'?'en':'ru'}}
+function upsert(s,item){const x=cleanItem(item);if(!x.id)throw Error('Missing id');let i=s.items.findIndex(y=>y.id===x.id);const items=s.items.slice();if(i===-1)items.push(x);else items[i]=x;return {...s,items}}
+function remove(s,id){return {...s,items:s.items.filter(x=>x.id!==id),history:s.history.filter(h=>h.id!==id)}}
+function changeStatus(s,id,status,day=today()){let x=s.items.find(y=>y.id===id);if(!x||!states.includes(status))return s;return upsert(s,{...x,status,opened:status==='active'&&!x.opened?day:x.opened})}
+function done(s,id,date,slot){return s.history.some(h=>h.id===id&&h.date===date&&h.slot===slot)}
+function due(s,x,date=today()){if(x.status!=='active'||x.slot==='none')return false;if(x.opened&&x.opened>date)return false;const last=s.history.filter(h=>h.id===x.id&&h.slot===x.slot&&h.date<=date).map(h=>h.date).sort().at(-1);return !last||last===date||daysBetween(last,date)>=x.interval}
+function mark(s,id,date,slot){const x=s.items.find(y=>y.id===id);if(!x||x.status!=='active'||x.slot!==slot||!validDate(date)||date>today()||(x.opened&&date<x.opened)||done(s,id,date,slot))return s;return {...s,history:[...s.history,{id,date,slot}]}}
+function unmark(s,id,date,slot){return {...s,history:s.history.filter(h=>!(h.id===id&&h.date===date&&h.slot===slot))}}
+function nextStock(s,cat){return s.items.filter(x=>x.category===cat&&x.status==='stock').sort((a,b)=>(a.expiry||'9999-12-31').localeCompare(b.expiry||'9999-12-31')||a.created.localeCompare(b.created)||a.name.localeCompare(b.name))[0]||null}
+function expiry(s,date=today()){return s.items.filter(x=>x.status!=='finished'&&x.expiry&&daysBetween(date,x.expiry)<=30).sort((a,b)=>a.expiry.localeCompare(b.expiry))}
+function demo(date=today()){let s=blank();const arr=[['Demo cleanser','Example Lab','face','active','morning',1,22],['Demo moisturizer','Example Lab','face','active','evening',1,90],['Demo shampoo','Example Lab','hair','active','evening',3,150],['Demo face cream','Example Lab','face','stock','none',1,100],['Demo body lotion','Example Lab','body','stock','none',1,15],['Demo lip balm','Example Lab','makeup','finished','none',1,300]];arr.forEach((v,i)=>{s=upsert(s,{id:'example-'+i,name:v[0],brand:v[1],category:v[2],status:v[3],slot:v[4],interval:v[5],created:addDays(date,-20-i),opened:v[3]==='active'?addDays(date,-10):'',expiry:addDays(date,v[6]),notes:''})});return s}
+return {categories,states,slots,today,validDate,addDays,daysBetween,blank,cleanItem,validate,upsert,remove,changeStatus,done,due,mark,unmark,nextStock,expiry,demo};
+});
