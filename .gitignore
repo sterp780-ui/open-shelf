@@ -1,0 +1,10 @@
+node_modules/
+*.log
+.env
+.env.*
+*.sqlite
+*.db
+open-shelf-*.json
+.DS_Store
+test-results/
+playwright-report/
